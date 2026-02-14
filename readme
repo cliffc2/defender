@@ -160,4 +160,9 @@ User logs in with passphrase.
 AuthService.login returns the user object and an authentication token.
 The derived encryption key is not stored globally. Instead, when a vault API call is made, the AuthService.verify checks the token, retrieves the user's salt, and the VaultService derives the key for that session using the user's passphrase (which must be re-entered or securely passed through authorized channels).
 
+test
 kaspa:qz8gj4270088uyl6y0vu6wa8gaq92pam9ydnqwmxucctzg3a8wnq2dcykd60d
+
+
+testnet10
+kaspatest:qz8gj4270088uyl6y0vu6wa8gaq92pam9ydnqwmxucctzg3a8wnq2v7zdzy7f
