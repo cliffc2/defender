@@ -1,0 +1,161 @@
+Core Components Implemented:
+
+Directory Structure: Well-organized, separating core framework, apps, static assets, templates, and data.
+app.py (Flask App Factory): Properly initializes the Flask app, configures it, sets up core services (StorageService, AuthService, ThemeService, PluginManager), and registers initial routes.
+Core Services:
+AuthService: Handles user registration, login, session management (token-based), and session verification. Uses PBKDF2 for secure password hashing.
+StorageService: Manages SQLite database interactions, including table creation for users, settings, and app registration.
+PluginManager: Designed to load apps from the apps/ directory and manage their registration. It has hooks for extensibility.
+ThemeService: Provides basic dark and light themes with CSS variable generation, and allows setting themes via storage.
+Templates: Basic base.html, login.html, register.html, and layout.html are in place, providing the foundational UI.
+App Modules:
+pay app: A basic structure with app.json and __init__.py is created, including placeholder routes.
+vault app: A basic structure with __init__.py is created and includes an in-memory data structure for secrets, keys, and deadman contracts.
+Current Progress:
+
+You've successfully set up the foundational Flask application, user authentication, a rudimentary plugin system, and have started on two priority apps: pay and vault. The vault app currently uses an in-memory dictionary (vault_data) to store its information, which is a good starting point for development but needs persistence.
+
+You've indicated that the vault app is a priority, and given its purpose (encrypted storage for keys, mnemonic phrases, secret notes, and deadman switches), this is critical for KaspaOS.
+
+Current vault Implementation:
+
+apps/vault/__init__.py:
+Creates a Flask Blueprint for the vault.
+Defines placeholder API endpoints: /api/vault/status, /api/vault/secrets, /api/vault/keys, /api/vault/deadman.
+Crucially, it uses an in-memory dictionary vault_data to store secrets, keys, and deadman contracts. This means all data is lost when the server restarts.
+Generates simple random IDs and timestamps using secrets.token_hex.
+Includes basic CRUD operations for secrets, keys, and deadman contracts (for secrets/keys: GET/POST, for deadman: GET/POST/DELETE).
+What's Missing for a Robust Vault:
+
+Persistent Storage: The current in-memory storage is not sufficient. The vault needs to store data persistently on disk.
+Encryption at Rest: The key feature. Data needs to be encrypted before being written to disk. The specification mentions "AES-256-GCM with PBKDF2 key derivation."
+Key Management: The master encryption key (derived from the user's passphrase) needs to be managed securely.
+Integration with StorageService: While StorageService handles general DB management, the vault needs specific logic for its encrypted data.
+UI for Vault: The layout.html provides a generic structure, but dedicated templates and UI elements within the /app/vault route will be needed to interact with the vault's features (add secret, view key, etc.).
+RPC Integration (for Pay App): The vault app will likely need to interact with the pay app's services and potentially Kaspa node RPC to get actual public keys or managed addresses for contracts.
+Implement Encryption:
+
+Key Derivation: Leverage the AuthService's PBKDF2 mechanism. When the user logs in, derive a master encryption key from their passphrase. This key should be stored securely in memory for the session.
+Encryption/Decryption Functions: Create utility functions in the vault service or a new crypto.py module (perhaps under core/) that use cryptography.fernet or a similar library for AES-256-GCM encryption/decryption. Example:
+
+from cryptography.fernet import Fernet
+
+def generate_key(): return Fernet.generate_key()
+def encrypt(key, data): return Fernet(key).encrypt(data.encode())
+def decrypt(key, token): return Fernet(key).decrypt(token).decode()
+Store Encrypted Data: Instead of storing plain data in vault_data, store the encrypted bytes/tokens.
+Persistent Storage for Vault:
+
+Option A: Encrypted JSON Files: For each type of data (secrets, keys, contracts), store them in separate JSON files within the data/vault/ directory. Each entry in the JSON would store the encrypted data and potentially metadata.
+Option B: Direct SQLite Integration: Use the StorageService to store encrypted data directly in specific tables within db.sqlite. The value column in these tables would store the encrypted data. This might be cleaner if you plan to query within encrypted data later (though that's complex). For now, encrypted blobs are simpler.
+Modify VaultService (or integrate into vault/__init__.py):
+
+Load/Save Encrypted Data: Implement methods to load encrypted data from disk at application startup (after authentication derived the key) and save encrypted data to disk upon modification.
+Session-Based Key: The encryption key derived from the user's passphrase should be held in memory associated with the current user's session. It should be discarded upon logout or session timeout.
+Refine vault_data: The current vault_data dictionary should not be global. It should be a service class that loads and saves data.
+Implement UI for Vault (apps/vault/templates/vault.html):
+
+Create HTML forms for adding new secrets, keys (requiring Kaspa addresses or public keys), and deadman contracts.
+Display lists of existing secrets, keys, and contracts, with options to view, edit (if applicable), and delete.
+When viewing sensitive data (like private keys or mnemonic phrases), prompt for the user's session passphrase again for an extra layer of security (e.g., a "reveal" button).
+Integrate with Pay App:
+
+When the pay app needs to send KAS, it should fetch the necessary private key or seed phrase securely from the vault service (requiring user authentication/decryption).
+For deadman contracts, the vault app might need to interact with the pay app's Kaspa RPC to verify addresses or deploy contracts.
+Error Handling and Security:
+
+Thoroughly test encryption/decryption to ensure no data corruption.
+Implement robust error handling for file I/O and decryption failures.
+Securely manage the session encryption key – ensure it's garbage collected properly.
+Example Snippet for Encryption Integration (Illustrative):
+
+Suppose you have a CryptoService in core/crypto.py:
+
+
+# core/crypto.py
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.hazmat.backends import default_backend
+import base64
+
+class CryptoService:
+    def __init__(self, db_path):
+        # Potentially load salt from db if needed, but auth service already has it per user
+        pass
+
+    def derive_key(self, passphrase: str, salt: str) -> bytes:
+        kdf = PBKDF2HMAC(
+            algorithm=hashes.SHA256(),
+            length=32, # Fernet key length is 32 bytes
+            salt=salt.encode(),
+            iterations=100000,
+            backend=default_backend()
+        )
+        return base64.urlsafe_b64encode(kdf.derive(passphrase.encode())) # Fernet expects URL-safe base64
+
+    def encrypt(self, key: bytes, data: str) -> bytes:
+        f = Fernet(key)
+        return f.encrypt(data.encode())
+
+    def decrypt(self, key: bytes, token: bytes) -> str:
+        f = Fernet(key)
+        return f.decrypt(token).decode()
+And in your VaultService (or vault/__init__.py):
+
+
+# apps/vault/services.py (or similar structure)
+import json
+import os
+from core.crypto import CryptoService # Assume this is created
+
+class VaultService:
+    def __init__(self, storage_service, crypto_service, config):
+        self.storage = storage_service
+        self.crypto = crypto_service
+        self.config = config
+        self.encryption_key = None # To be set upon successful login
+        self.data = {} # In-memory cache of decrypted data
+
+    def load_data(self, user_id: int, user_salt: str):
+        """Load and decrypt vault data"""
+        self.encryption_key = self.crypto.derive_key(
+            # Need access to user's passphrase here - tricky.
+            # Or, the key is derived and passed in session/context.
+            # For now, let's assume derived key is accessible.
+            "user_session_passphrase", # Placeholder! Get from session context.
+            user_salt
+        )
+        
+        for filename in ['secrets.json', 'keys.json', 'contracts.json']:
+            filepath = os.path.join(self.config.VAULT_DIR, filename)
+            if os.path.exists(filepath):
+                with open(filepath, 'rb') as f:
+                    encrypted_content = f.read()
+                try:
+                    decrypted_content = self.crypto.decrypt(self.encryption_key, encrypted_content)
+                    self.data[filename.replace('.json', '')] = json.loads(decrypted_content)
+                except Exception as e:
+                    print(f"Failed to decrypt {filename}: {e}")
+                    self.data[filename.replace('.json', '')] = [] # Or handle error
+            else:
+                self.data[filename.replace('.json', '')] = []
+
+    def save_data(self):
+        """Save encrypted data to disk"""
+        if not self.encryption_key:
+            raise Exception("Encryption key not set. Cannot save vault data.")
+            
+        for key, value in self.data.items():
+            filepath = os.path.join(self.config.VAULT_DIR, f"{key}.json")
+            encrypted_content = self.crypto.encrypt(self.encryption_key, json.dumps(value))
+            with open(filepath, 'wb') as f:
+                f.write(encrypted_content)
+
+    # ... methods to add/get/delete secrets, keys, contracts using self.data ...
+    # These methods would then call self.save_data() if they modify state.
+Important Note on Key Management: The most challenging part is securely obtaining and managing the encryption_key. A common pattern is:
+
+User logs in with passphrase.
+AuthService.login returns the user object and an authentication token.
+The derived encryption key is not stored globally. Instead, when a vault API call is made, the AuthService.verify checks the token, retrieves the user's salt, and the VaultService derives the key for that session using the user's passphrase (which must be re-entered or securely passed through authorized channels).
